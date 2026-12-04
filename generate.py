@@ -232,7 +232,7 @@ def _final_clivis(g):
 
 def gabc_melody(text):
     """The notes of a GABC score as [[midi, beats], ...] (midi None = rest), for simple playback.
-    Equal note values; a dot (mora) or horizontal episema lengthens a note; the note before a bar is
+    Equal note values; a dot (mora) or a horizontal episema doubles a note; the note before a bar is
     doubled, and so is the first note of a clivis there; a pitch repeated within
     one syllable (distropha, tristropha, repeated punctum) is held as one note; bars become rests;
     clefs (c1–c4, f1–f4, cb…) and flats (x, X) / naturals (y, Y) are followed; custodes are skipped."""
@@ -328,8 +328,8 @@ def gabc_melody(text):
                 while j < len(g) and g[j] in "vVsoOwr~<>=-'q_.0123456789":
                     if g[j] == ".":
                         beats = 2 * BASE_UNIT
-                    elif g[j] == "_" and beats < 1.5 * BASE_UNIT:
-                        beats = 1.5 * BASE_UNIT
+                    elif g[j] == "_":
+                        beats = 2 * BASE_UNIT          # horizontal episema: doubled, like a dot
                     j += 1
                 if notes and notes[-1][0] == midi and len(notes) > group_start:
                     notes[-1][1] += beats          # same pitch again within the syllable: hold it
