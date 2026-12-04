@@ -9,7 +9,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="{{root}}style.css">
+<link rel="stylesheet" href="{{root}}style.css?v={{version}}">
 </head>
 <body>
 <header class="site-header">
@@ -270,7 +270,7 @@
     if (window.GRADUALE_SEARCH || loading) return;
     loading = true;
     var s = document.createElement('script');
-    s.src = root + 'search-index.js';
+    s.src = root + 'search-index.js?v={{version}}';
     s.onload = run;
     document.head.appendChild(s);
   }

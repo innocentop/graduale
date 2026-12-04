@@ -49,6 +49,7 @@ INTRO = (
 EDITOR = "Edited by fr. Innocent Smith, O.P."
 
 e = html.escape
+VERSION = ""   # set in main(): changes whenever the styles or the chants change, so browsers fetch fresh copies
 
 
 def icon_download():
@@ -92,6 +93,7 @@ def page(title, body, root, description="", current=""):
                   for key, href, label in NAV)
     return (tpl.replace("{{title}}", e(title))
                .replace("{{nav}}", nav)
+               .replace("{{version}}", VERSION)
                .replace("{{description}}", e(description or SITE_TITLE))
                .replace("{{root}}", root)
                .replace("{{site_title}}", e(SITE_TITLE))
@@ -633,6 +635,12 @@ def main():
     build = os.path.abspath(a.build)
     with open(os.path.join(build, "masses.json"), encoding="utf-8") as f:
         data = json.load(f)
+    global VERSION
+    h = hashlib.sha1()
+    for path in (os.path.join(TEMPLATES, "style.css"), os.path.join(build, "masses.json")):
+        with open(path, "rb") as f:
+            h.update(f.read())
+    VERSION = h.hexdigest()[:8]
     out = os.path.abspath(a.out)
     if os.path.isdir(out):
         shutil.rmtree(out)
