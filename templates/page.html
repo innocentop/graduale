@@ -118,9 +118,23 @@
     });
   });
   showSpeed();
+  function makeRoom(c) {                                // about two seconds of stone-church reverberation
+    var sr = c.sampleRate, len = Math.floor(sr * 2.6), buf = c.createBuffer(2, len, sr);
+    for (var ch = 0; ch < 2; ch++) {
+      var d = buf.getChannelData(ch), lp = 0, pre = Math.floor(sr * 0.022);
+      for (var i = pre; i < len; i++) {
+        var x = (i - pre) / sr, k = Math.min(0.92, 0.35 + x * 0.35);   // later echoes are darker
+        lp = lp * k + (Math.random() * 2 - 1) * (1 - k);
+        d[i] = lp * Math.exp(-6.9 * x / 2.2) * 2.2;
+      }
+    }
+    return buf;
+  }
   function stop() {
     if (!playing) return;
-    playing.nodes.forEach(function (n) { try { n.stop(); } catch (e) {} });
+    var now = ctx.currentTime;
+    try { playing.env.gain.cancelScheduledValues(now); playing.env.gain.setTargetAtTime(0.0001, now, 0.03); } catch (e) {}
+    playing.nodes.forEach(function (n) { try { n.stop(now + 0.2); } catch (e) {} });
     playing.button.classList.remove('is-playing');
     playing.button.querySelector('span').textContent = 'Play';
     clearTimeout(timer); playing = null;
@@ -130,19 +144,49 @@
     if (!AC) return;
     if (!ctx) ctx = new AC();
     if (ctx.state === 'suspended') ctx.resume();
-    var out = ctx.createGain(); out.gain.value = 0.22;
-    var tone = ctx.createBiquadFilter(); tone.type = 'lowpass'; tone.frequency.value = 1800;
+    // A small pipe organ in a resonant church: an 8′ Principal with a soft 8′ Flute and a 4′ Octave,
+    // each rank very slightly out of tune with the others, a touch of wind, a little “chiff” as each
+    // pipe speaks, and the sound carried into a stone room.
+    if (!ctx.__room) ctx.__room = makeRoom(ctx);
+    var out = ctx.createGain(); out.gain.value = 0.55;
     var env = ctx.createGain(); env.gain.value = 0.0001;
-    env.connect(tone); tone.connect(out); out.connect(ctx.destination);
-    // one continuous voice, so the line is legato: the pitch moves, the sound does not stop
-    var voices = [['triangle', 1, 1], ['sine', 2, 0.25], ['sine', 1, 0.6]].map(function (v) {
+    var tone = ctx.createBiquadFilter(); tone.type = 'lowpass'; tone.frequency.value = 4200; tone.Q.value = 0.5;
+    var dry = ctx.createGain(); dry.gain.value = 0.8;
+    var wet = ctx.createGain(); wet.gain.value = 0.42;
+    var room = ctx.createConvolver(); room.buffer = ctx.__room;
+    env.connect(tone); tone.connect(dry); tone.connect(room); room.connect(wet);
+    dry.connect(out); wet.connect(out); out.connect(ctx.destination);
+    function pipe(h) { var re = new Float32Array(h.length + 1), im = new Float32Array(h.length + 1);
+      h.forEach(function (a, i) { im[i + 1] = a; }); return ctx.createPeriodicWave(re, im); }
+    var principal = pipe([1, 0.55, 0.32, 0.22, 0.12, 0.09, 0.05, 0.04, 0.02, 0.015]);
+    var flute = pipe([1, 0.08, 0.12, 0.02, 0.03]);
+    var extras = [];
+    var voices = [[principal, 1, 0, 0.55], [flute, 1, -2.5, 0.35], [principal, 2, 3, 0.16]].map(function (v) {
       var o = ctx.createOscillator(), og = ctx.createGain();
-      o.type = v[0]; og.gain.value = v[2]; o.connect(og); og.connect(env);
+      o.setPeriodicWave(v[0]); o.detune.value = v[2]; og.gain.value = v[3]; o.connect(og); og.connect(env);
+      var w = ctx.createOscillator(), wd = ctx.createGain();   // the wind is never perfectly steady
+      w.frequency.value = 0.31 + Math.random() * 0.2; wd.gain.value = 1.2; w.connect(wd); wd.connect(o.detune);
+      extras.push(w);
       return { osc: o, mult: v[1] };
     });
+    var nbuf = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), nd = nbuf.getChannelData(0);
+    for (var q = 0; q < nd.length; q++) nd[q] = Math.random() * 2 - 1;
+    var noise = ctx.createBufferSource(); noise.buffer = nbuf; noise.loop = true;
+    var wind = ctx.createBiquadFilter(); wind.type = 'bandpass'; wind.frequency.value = 900; wind.Q.value = 0.6;
+    var windGain = ctx.createGain(); windGain.gain.value = 0.006; noise.connect(wind); wind.connect(windGain); windGain.connect(env);
+    var chiffF = ctx.createBiquadFilter(); chiffF.type = 'bandpass'; chiffF.Q.value = 4;
+    var chiff = ctx.createGain(); chiff.gain.value = 0; noise.connect(chiffF); chiffF.connect(chiff); chiff.connect(tone);
+    extras.push(noise);
+    function speak(t, f, amount) {                        // the brief breathy onset of a flue pipe
+      chiffF.frequency.setValueAtTime(Math.min(f * 3, 5000), t);
+      chiff.gain.setValueAtTime(0, t);
+      chiff.gain.linearRampToValueAtTime(0.09 * amount, t + 0.012);
+      chiff.gain.exponentialRampToValueAtTime(0.0001, t + 0.09);
+      chiff.gain.setValueAtTime(0, t + 0.1);
+    }
     var shift = parseInt(button.closest('.player').dataset.shift, 10) || 0;
     var t0 = ctx.currentTime + 0.06, t = t0, beat = BEAT / SPEEDS[si], prev = null, sounding = false, soft = false;
-    var GLIDE = 0.004, ATTACK = 0.04, RELEASE = 0.09, DIP = 0.05, starts = [];
+    var GLIDE = 0.004, ATTACK = 0.05, RELEASE = 0.11, DIP = 0.05, starts = [];
     button.dataset.melody.split(' ').forEach(function (tok, n) {
       if (n < from) { starts.push(-1); return; }
       starts.push(t);
@@ -161,6 +205,7 @@
           if (prev === null) v.osc.frequency.setValueAtTime(f * v.mult, t);
           else { v.osc.frequency.setValueAtTime(prev * v.mult, t); v.osc.frequency.linearRampToValueAtTime(f * v.mult, t + GLIDE); }
         });
+        speak(t, f, !sounding ? 1 : (soft || prev === f) ? 0.7 : 0.35);
         if (!sounding) {                                 // start after a rest
           env.gain.setValueAtTime(0.0001, t);
           env.gain.exponentialRampToValueAtTime(1, t + ATTACK);
@@ -182,8 +227,9 @@
       env.gain.setValueAtTime(1, t);
       env.gain.exponentialRampToValueAtTime(0.0001, t + RELEASE * 2);
     }
-    voices.forEach(function (v) { v.osc.start(t0); v.osc.stop(t + RELEASE * 2 + 0.05); });
-    playing = { button: button, nodes: voices.map(function (v) { return v.osc; }), starts: starts };
+    var all = voices.map(function (v) { return v.osc; }).concat(extras);
+    all.forEach(function (n) { n.start(t0); n.stop(t + RELEASE * 2 + 0.05); });
+    playing = { button: button, nodes: all, env: env, starts: starts };
     button.classList.add('is-playing');
     button.querySelector('span').textContent = 'Stop';
     timer = setTimeout(stop, (t - ctx.currentTime) * 1000 + 400);
