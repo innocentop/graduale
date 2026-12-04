@@ -23,6 +23,7 @@ Standard library only (Python 3.8+).
 """
 
 import argparse
+import hashlib
 import html
 import json
 import os
@@ -62,6 +63,21 @@ def lines_html(text):
 def translation_lines(text):
     """The English translations put ℣. inline; break before each one to match the Latin."""
     return text.replace(" ℣. ", "\n℣. ").replace(" ℟. ", "\n℟. ")
+
+
+def aligned_texts(latin, english):
+    """Latin and English side by side, paragraph by paragraph: each Latin paragraph shares a row
+    with its English one, so verses and doxology line up. On a narrow screen the CSS order puts
+    all the Latin first, then all the English."""
+    la = [l for l in latin.split("\n") if l.strip()]
+    en = [l for l in english.split("\n") if l.strip()]
+    n = max(len(la), len(en))
+    cells = []
+    for i in range(n):
+        cells.append('<p class="la" style="--o:%d">%s</p>' % (i, e(la[i]) if i < len(la) else ""))
+        cells.append('<p class="en%s" style="--o:%d">%s</p>'
+                     % (" first" if i == 0 else "", 100 + i, e(en[i]) if i < len(en) else ""))
+    return '<div class="texts">%s</div>' % "".join(cells)
 
 
 def page(title, body, root, description=""):
@@ -265,8 +281,7 @@ def mass_page(m, season, prev_m, next_m, build, previews):
                        % (e(c["pdf"]), e(png), e(c.get("part", "")), e(c.get("incipit", ""))))
         texts = ""
         if c.get("latin") or c.get("translation"):
-            texts = ('<div class="texts"><div class="latin">%s</div><div class="english">%s</div></div>'
-                     % (lines_html(c.get("latin", "")), lines_html(translation_lines(c.get("translation", "")))))
+            texts = aligned_texts(c.get("latin", ""), translation_lines(c.get("translation", "")))
         cards.append("""
 <article class="chant">
   <div class="chant-head">
@@ -330,12 +345,32 @@ def main():
             print("Previews need pdftoppm and Pillow (brew install poppler; pip3 install pillow): skipping them")
         else:
             previews = out
+            cache = os.path.join(HERE, ".preview-cache")     # kept between runs (git-ignored)
+            drawn = reused = 0
             for s in data["seasons"]:
                 for m in s["masses"]:
                     for c in m["chants"]:
-                        if exists(out, c.get("pdf")):
-                            make_preview(os.path.join(out, c["pdf"]), os.path.join(out, c["pdf"][:-4] + ".png"),
-                                         c.get("part", ""), c.get("translation", ""))
+                        if not exists(build, c.get("pdf")):
+                            continue
+                        png_rel = c["pdf"][:-4] + ".png"
+                        cached = os.path.join(cache, png_rel)
+                        key = hashlib.sha1((c.get("part", "") + "\n" + c.get("translation", "")).encode("utf-8")).hexdigest()
+                        key_file = cached + ".key"
+                        old_key = open(key_file).read() if os.path.exists(key_file) else ""
+                        if old_key != key and os.path.exists(cached):
+                            os.remove(cached)            # heading or translation changed: redraw
+                        os.makedirs(os.path.dirname(cached), exist_ok=True)
+                        fresh = os.path.exists(cached)
+                        if make_preview(os.path.join(build, c["pdf"]), cached, c.get("part", ""), c.get("translation", "")):
+                            with open(key_file, "w") as f:
+                                f.write(key)
+                            if fresh and os.path.getmtime(cached) >= os.path.getmtime(os.path.join(build, c["pdf"])):
+                                reused += 1
+                            else:
+                                drawn += 1
+                            os.makedirs(os.path.dirname(os.path.join(out, png_rel)), exist_ok=True)
+                            shutil.copy2(cached, os.path.join(out, png_rel))
+            print("Previews: %d drawn, %d reused" % (drawn, reused))
 
     shutil.copy2(os.path.join(TEMPLATES, "style.css"), os.path.join(out, "style.css"))
     shutil.copy2(os.path.join(TEMPLATES, "op-shield.png"), os.path.join(out, "op-shield.png"))

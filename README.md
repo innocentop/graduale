@@ -35,7 +35,7 @@ atelier/graduale-tex                       this repository
    ./publish.sh ~/Documents/GitHub/atelier/graduale-tex/build
    ```
 
-   Add `--previews` to show each chant in notation on its Mass page, as a sharp image of the whole chant (needs `pdftoppm` and Pillow: `brew install poppler` and `pip3 install pillow`).
+   Add `--previews` to show each chant in notation on its Mass page, as a sharp image of the whole chant (needs `pdftoppm` and Pillow: `brew install poppler` and `pip3 install pillow`). The pictures are kept in `.preview-cache/`, so later publishes only redraw chants whose PDF or text changed.
 
 To look at the site before publishing, run `python3 generate.py <build folder>` and open `_site/index.html`.
 
