@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{title}}</title>
+<meta name="description" content="{{description}}">
+<link rel="icon" href="{{root}}op-shield.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,500;0,600;1,400&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="{{root}}style.css">
+</head>
+<body>
+<header class="site-header">
+  <div class="wrap header-row">
+    <a class="brand" href="{{root}}index.html">
+      <img src="{{root}}op-shield.png" alt="" width="40" height="40">
+      <span>Graduale Novum <span class="sc">O.P.</span></span>
+    </a>
+    <nav class="main-nav" aria-label="Main">
+      <a href="{{root}}index.html" aria-current="page">Temporale</a>
+    </nav>
+  </div>
+</header>
+<main>
+{{body}}
+</main>
+<footer class="site-footer">
+  <div class="wrap footer-row">
+    <span>{{site_title}} · {{editor}}</span>
+    <span>Set with LaTeX and Gregorio</span>
+  </div>
+</footer>
+<script>
+// Season tabs on the home page: show one season at a time; without JavaScript all are shown.
+(function () {
+  var tabs = document.querySelectorAll('.tab');
+  if (!tabs.length) return;
+  function show(id) {
+    var found = false;
+    tabs.forEach(function (t) { if (t.getAttribute('aria-controls') === id) found = true; });
+    if (!found) id = tabs[0].getAttribute('aria-controls');
+    tabs.forEach(function (t) {
+      var on = t.getAttribute('aria-controls') === id;
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+      document.getElementById(t.getAttribute('aria-controls')).hidden = !on;
+    });
+  }
+  tabs.forEach(function (t) {
+    t.addEventListener('click', function (ev) {
+      ev.preventDefault();
+      var id = t.getAttribute('aria-controls');
+      history.replaceState(null, '', '#' + id);
+      show(id);
+    });
+  });
+  document.documentElement.classList.add('js');
+  show(location.hash.slice(1));
+})();
+</script>
+</body>
+</html>
