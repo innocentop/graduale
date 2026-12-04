@@ -16,8 +16,8 @@ Every link is relative, so the site works at innocentop.github.io/graduale/ or o
 its own domain. A Mass whose PDF has not been built yet is still listed, without
 download buttons.
 
---previews also draws a picture of the opening of each chant (needs pdftoppm,
-from poppler: `brew install poppler`).
+--previews also draws each chant in notation as a sharp PNG shown on its Mass page
+(needs pdftoppm and Pillow: `brew install poppler` and `pip3 install pillow`).
 
 Standard library only (Python 3.8+).
 """
@@ -26,9 +26,11 @@ import argparse
 import html
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
+import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATES = os.path.join(HERE, "templates")
@@ -92,15 +94,105 @@ def copy_tree(build, out, sub):
     return n
 
 
-def make_preview(pdf_abs, png_abs):
-    """Top of the first page of a chant PDF, as a PNG."""
+PREVIEW_DPI = 300          # 4.5in of staff -> about 1350px wide: sharp on high-resolution screens
+STAFF_FILL = 0.6           # a row this full of ink (across the music) is a staff line
+
+
+def _norm(w):
+    return "".join(ch for ch in unicodedata.normalize("NFKD", w.lower()) if ch.isalnum())
+
+
+def _pdf_words(pdf_abs):
+    """[(page_index, word, yMin, yMax)] in points, from pdftotext -bbox."""
+    r = subprocess.run(["pdftotext", "-bbox", pdf_abs, "-"], stdout=subprocess.PIPE,
+                       stderr=subprocess.DEVNULL, text=True, errors="replace")
+    out, page = [], -1
+    for line in r.stdout.splitlines():
+        if "<page " in line:
+            page += 1
+        m = re.search(r'yMin="([\d.]+)" xMax="[\d.]+" yMax="([\d.]+)">([^<]*)</word>', line)
+        if m:
+            out.append((page, html.unescape(m.group(3)), float(m.group(1)), float(m.group(2))))
+    return out
+
+
+def _find_seq(words, seq, start=0):
+    """Index in words of the first run matching the normalised words of seq."""
+    seq = [w for w in (_norm(x) for x in seq) if w]
+    if not seq:
+        return None
+    norm = [_norm(w[1]) for w in words]
+    for i in range(start, len(norm) - len(seq) + 1):
+        if norm[i:i + len(seq)] == seq:
+            return i
+    return None
+
+
+def make_preview(pdf_abs, png_abs, part="", translation=""):
+    """The whole chant as one sharp PNG: every page of its PDF, without the heading above the
+    score or the English translation below it (both are shown as text on the page).
+    The heading and the translation are found from the PDF's own text positions."""
+    from PIL import Image
     if os.path.exists(png_abs) and os.path.getmtime(png_abs) >= os.path.getmtime(pdf_abs):
         return True
-    base = png_abs[:-4]
-    r = subprocess.run(["pdftoppm", "-png", "-r", "150", "-f", "1", "-l", "1", "-singlefile",
-                        "-x", "55", "-y", "68", "-W", "720", "-H", "340", pdf_abs, base],
+    scale = PREVIEW_DPI / 72.0
+    words = _pdf_words(pdf_abs)
+
+    head_cut = None                      # (page, y in points) just below the heading
+    if part:
+        i = _find_seq(words[:12], part.split()[:2])
+        if i is not None:
+            head_cut = (words[i][0], words[i][3] + 1.5)
+    tail_cut = None                      # (page, y in points) just above the translation
+    if translation:
+        first = re.sub(r"[℣℟]\.?", " ", translation).split()[:5]
+        i = _find_seq(words, first)
+        if i is not None:
+            tail_cut = (words[i][0], words[i][2] - 1.5)
+
+    tmp = png_abs[:-4] + "-page"
+    r = subprocess.run(["pdftoppm", "-r", str(PREVIEW_DPI), "-gray", "-png", pdf_abs, tmp],
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    return r.returncode == 0 and os.path.exists(png_abs)
+    folder = os.path.dirname(png_abs)
+    pages = sorted(f for f in os.listdir(folder) if f.startswith(os.path.basename(tmp)) and f.endswith(".png"))
+    try:
+        if r.returncode != 0 or not pages:
+            return False
+        parts = []
+        for n, f in enumerate(pages):
+            if tail_cut and n > tail_cut[0]:
+                break
+            im = Image.open(os.path.join(folder, f)).convert("L")
+            top, bottom = 0, im.height
+            if head_cut and n == head_cut[0]:
+                top = int(head_cut[1] * scale)
+            if tail_cut and n == tail_cut[0]:
+                bottom = int(tail_cut[1] * scale)
+            if bottom - top < 10:
+                continue
+            region = im.crop((0, top, im.width, bottom))
+            box = region.point(lambda v: 255 if v < 160 else 0).getbbox()
+            if box:
+                parts.append(region.crop(box))
+        if not parts:
+            return False
+        pad, gap = 24, 48
+        w = max(p.width for p in parts) + 2 * pad
+        h = sum(p.height for p in parts) + gap * (len(parts) - 1) + 2 * pad
+        out = Image.new("L", (w, h), 255)
+        y = pad
+        for p in parts:
+            out.paste(p, (pad, y))
+            y += p.height + gap
+        out = out.quantize(colors=16)      # grey-scale engraving: 16 shades keep it smooth and small
+        out.save(png_abs, optimize=True)
+        return True
+    finally:
+        for f in pages:
+            try:
+                os.remove(os.path.join(folder, f))
+            except OSError:
+                pass
 
 
 # ---------------------------------------------------------------- pages
@@ -169,7 +261,7 @@ def mass_page(m, season, prev_m, next_m, build, previews):
         preview = ""
         png = c.get("pdf", "")[:-4] + ".png" if c.get("pdf") else ""
         if previews and png and os.path.exists(os.path.join(previews, png)):
-            preview = ('<a class="preview" href="../%s"><img src="../%s" alt="Opening of %s %s in Gregorian notation" loading="lazy"></a>'
+            preview = ('<a class="preview" href="../%s"><img src="../%s" alt="%s %s in Gregorian notation" loading="lazy"></a>'
                        % (e(c["pdf"]), e(png), e(c.get("part", "")), e(c.get("incipit", ""))))
         texts = ""
         if c.get("latin") or c.get("translation"):
@@ -229,15 +321,21 @@ def main():
 
     previews = None
     if a.previews:
-        if not shutil.which("pdftoppm"):
-            print("pdftoppm not found: skipping previews (brew install poppler)")
+        try:
+            import PIL  # noqa: F401
+            have_pil = True
+        except ImportError:
+            have_pil = False
+        if not shutil.which("pdftoppm") or not have_pil:
+            print("Previews need pdftoppm and Pillow (brew install poppler; pip3 install pillow): skipping them")
         else:
             previews = out
             for s in data["seasons"]:
                 for m in s["masses"]:
                     for c in m["chants"]:
                         if exists(out, c.get("pdf")):
-                            make_preview(os.path.join(out, c["pdf"]), os.path.join(out, c["pdf"][:-4] + ".png"))
+                            make_preview(os.path.join(out, c["pdf"]), os.path.join(out, c["pdf"][:-4] + ".png"),
+                                         c.get("part", ""), c.get("translation", ""))
 
     shutil.copy2(os.path.join(TEMPLATES, "style.css"), os.path.join(out, "style.css"))
     shutil.copy2(os.path.join(TEMPLATES, "op-shield.png"), os.path.join(out, "op-shield.png"))
