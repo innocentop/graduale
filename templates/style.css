@@ -94,6 +94,22 @@ img { max-width: 100%; }
 .texts p { margin: 0; }
 .texts .la { grid-column: 1; }
 .texts .en { grid-column: 2; color: var(--ink-2); }
+.play .i-stop { display: none; }
+.play.is-playing { background: var(--hover); }
+.play.is-playing .i-play { display: none; }
+.play.is-playing .i-stop { display: inline; }
+button.btn { font: inherit; font-size: 17px; cursor: pointer; }
+.speed-note { margin: 16px 0 0; font-size: 15px; font-style: italic; color: var(--muted); }
+.player { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 8px 18px; max-width: 680px; margin: 16px auto 0; font-size: 16px; color: var(--muted); }
+.ctl { display: inline-flex; align-items: center; gap: 4px; }
+.ctl-label { margin-right: 4px; }
+.step { font: inherit; font-size: 18px; line-height: 1; width: 36px; height: 36px; border: 1px solid var(--line-2);
+  border-radius: 999px; background: transparent; color: var(--ink); cursor: pointer; }
+.step:hover { background: var(--hover); }
+.notes { display: block; flex-basis: 100%; text-align: center; font-size: 16px; }
+.notes b { color: var(--ink); font-weight: 600; }
+.pitch-value, .speed-value { min-width: 3.6em; text-align: center; color: var(--ink); font-variant-numeric: tabular-nums; }
+.pitch-value { min-width: 2em; }
 .neighbours { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 16px; margin-top: 48px; padding-top: 24px;
   border-top: 1px solid var(--line); font-size: 18px; }
 .neighbours a { text-decoration: none; }

@@ -211,6 +211,159 @@ def make_preview(pdf_abs, png_abs, part="", translation=""):
                 pass
 
 
+# ---------------------------------------------------------------- melody for the Play button
+
+_STEPS = [0, 2, 4, 5, 7, 9, 11]          # C D E F G A B
+BASE_UNIT = 1.0
+MALE_CENTRE, MALE_TOP, MALE_BOTTOM = 57, 62, 43    # A3; D4; G2 (MIDI numbers)
+BAR_RESTS = {",": 0.5, "`": 0.25, ";": 1.0, ":": 1.5, "::": 2.5}
+
+
+def _final_clivis(g):
+    """True when the last neume of a group's notes (after the last / ! or space) is a clivis:
+    two notes, the second lower."""
+    g = re.sub(r"\[[^\]]*\]", "", g.split("|")[0])
+    seg = re.split(r"[/! ]+", g.strip())[-1] if g.strip() else ""
+    pitches = [c.lower() for k, c in enumerate(seg)
+               if "a" <= c.lower() <= "m" and not (k + 1 < len(seg) and seg[k + 1] in "xXyY#+")
+               and not (k > 0 and seg[k - 1] in "cf" and c.isdigit())]
+    return len(pitches) == 2 and pitches[1] < pitches[0]
+
+
+def gabc_melody(text):
+    """The notes of a GABC score as [[midi, beats], ...] (midi None = rest), for simple playback.
+    Equal note values; a dot (mora) or horizontal episema lengthens a note; the note before a bar is
+    doubled, and so is the first note of a clivis there; a pitch repeated within
+    one syllable (distropha, tristropha, repeated punctum) is held as one note; bars become rests;
+    clefs (c1–c4, f1–f4, cb…) and flats (x, X) / naturals (y, Y) are followed; custodes are skipped."""
+    lines = text.splitlines()
+    for i, l in enumerate(lines):
+        if l.strip() == "%%":
+            lines = lines[i + 1:]
+            break
+    body = "\n".join(l.split("%")[0] for l in lines)
+    notes = []
+    clef_pos, clef_deg, clef_flat = 9, 0, False   # default c4: do on the 4th line (j)
+    flats = set()
+
+    last = {"text": "", "start": 0}               # the last group that had notes, for bar lengthening
+
+    def lengthen_before_bar(group_text, start):
+        """Mora vocis: the note before a bar is doubled (unless already long); if the
+        last neume is a clivis, its first note is doubled as well."""
+        if not notes or notes[-1][0] is None or notes[-1][0] == "|":
+            return
+        notes[-1][1] = max(notes[-1][1], 2 * BASE_UNIT)
+        if _final_clivis(group_text) and len(notes) - start >= 2 and notes[-2][0] is not None:
+            notes[-2][1] = max(notes[-2][1], 2 * BASE_UNIT)
+
+    def rest(beats):
+        if notes and notes[-1][0] is None:
+            notes[-1][1] = max(notes[-1][1], beats)
+        elif notes:
+            notes.append([None, beats])
+
+    # text before each group tells us where words end (a space before the next syllable)
+    for m in re.finditer(r"([^()]*)\(([^()]*)\)", body):
+        before, g = m.group(1), m.group(2)
+        if re.search(r"\s$", before) or before.strip() == "":
+            if re.search(r"\S", before) or re.search(r"\s", before):
+                flats.clear()                                  # new word: accidentals lapse
+        group_start = len(notes)
+        g = g.split("|")[0]                                    # drop nabc
+        g = re.sub(r"\[[^\]]*\]", "", g)                     # drop [attributes]
+        g = g.replace("{", "").replace("}", "")
+        i = 0
+        while i < len(g):
+            ch = g[i]
+            cm = re.match(r"(c|f)(b?)([1-4])", g[i:])
+            if cm and (i == 0 or not g[i - 1].isalpha()):
+                clef_pos = 3 + 2 * (int(cm.group(3)) - 1)
+                clef_deg = 0 if cm.group(1) == "c" else 3
+                clef_flat = bool(cm.group(2))
+                flats.clear()
+                i += cm.end()
+                continue
+            if g.startswith("::", i) or ch in ",;:":
+                if len(notes) > group_start:          # bar inside a group with notes
+                    lengthen_before_bar(g[:i], group_start)
+                else:
+                    lengthen_before_bar(last["text"], last["start"])
+            if g.startswith("::", i):
+                rest(BAR_RESTS["::"]); flats.clear(); i += 2; continue
+            if ch in ",`":                               # quarter bar / virgula: no silence, just a soft break
+                if notes and notes[-1][0] is not None:
+                    notes.append(["|", 0])
+                flats.clear(); i += 1
+                while i < len(g) and (g[i].isdigit() or g[i] in "?'_"):
+                    i += 1
+                continue
+            if ch in ";:":
+                rest(BAR_RESTS[ch]); flats.clear(); i += 1
+                while i < len(g) and (g[i].isdigit() or g[i] in "?'_"):
+                    i += 1
+                continue
+            low = ch.lower()
+            if "a" <= low <= "m":
+                pos = ord(low) - ord("a")
+                j = i + 1
+                if j < len(g) and g[j] in "xXyY#":           # an alteration, not a note
+                    if g[j] in "xX":
+                        flats.add(pos)
+                    else:
+                        flats.discard(pos)
+                    i = j + 1
+                    while i < len(g) and g[i] in "#?":
+                        i += 1
+                    continue
+                if j < len(g) and g[j] == "+":               # custos
+                    i = j + 1
+                    continue
+                deg = pos - clef_pos + clef_deg
+                octave, step = divmod(deg, 7)
+                midi = 60 + 12 * octave + _STEPS[step]
+                if step == 6 and (pos in flats or clef_flat):
+                    midi -= 1
+                beats = BASE_UNIT
+                while j < len(g) and g[j] in "vVsoOwr~<>=-'q_.0123456789":
+                    if g[j] == ".":
+                        beats = 2 * BASE_UNIT
+                    elif g[j] == "_" and beats < 1.5 * BASE_UNIT:
+                        beats = 1.5 * BASE_UNIT
+                    j += 1
+                if notes and notes[-1][0] == midi and len(notes) > group_start:
+                    notes[-1][1] += beats          # same pitch again within the syllable: hold it
+                else:
+                    notes.append([midi, beats])
+                i = j
+                continue
+            i += 1
+        if len(notes) > group_start and notes[-1][0] is not None:
+            last["text"], last["start"] = g, group_start
+    while notes and notes[-1][0] in (None, "|"):
+        notes.pop()
+    if not notes:
+        return []
+    # move into a comfortable range for men's voices: the middle of the melody near the A below
+    # middle C, keeping the highest note no higher than the D above middle C where possible
+    pitches = sorted(n[0] for n in notes if isinstance(n[0], int))
+    shift = MALE_CENTRE - pitches[len(pitches) // 2]
+    if pitches[-1] + shift > MALE_TOP:
+        shift = max(MALE_TOP - pitches[-1], MALE_BOTTOM - pitches[0])
+    return [[(n[0] + shift) if isinstance(n[0], int) else n[0], n[1]] for n in notes]
+
+
+def melody_attr(gabc_abs):
+    try:
+        with open(gabc_abs, encoding="utf-8") as f:
+            mel = gabc_melody(f.read())
+    except OSError:
+        return ""
+    if sum(1 for m, d in mel if isinstance(m, int)) < 2:
+        return ""
+    return " ".join("|" if m == "|" else ("r" if m is None else str(m)) + ("" if d == 1 else ":%g" % d) for m, d in mel)
+
+
 # ---------------------------------------------------------------- pages
 
 def index_page(data, build):
@@ -252,6 +405,27 @@ def index_page(data, build):
     return page(SITE_TITLE, body, "", "Proper chants of the Mass according to the Dominican tradition, with PDFs and GABC scores.")
 
 
+def player_html(mel, label, key):
+    """Play button with its own pitch (kept for this chant alone) and speed (shared by every chant)."""
+    return (
+        '<div class="player" role="group" aria-label="Play %s" data-key="%s">'
+        '<button type="button" class="btn ghost play" data-melody="%s" aria-label="Play %s">'
+        '<svg class="i-play" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg>'
+        '<svg class="i-stop" aria-hidden="true" width="14" height="14" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" fill="currentColor"/></svg>'
+        '<span>Play</span></button>'
+        '<span class="ctl"><span class="ctl-label">Pitch</span>'
+        '<button type="button" class="step" data-pitch="-1" aria-label="Lower by a semitone">−</button>'
+        '<output class="pitch-value" aria-live="polite">0</output>'
+        '<button type="button" class="step" data-pitch="1" aria-label="Higher by a semitone">+</button></span>'
+        '<span class="ctl"><span class="ctl-label">Speed</span>'
+        '<button type="button" class="step" data-speed-step="-1" aria-label="Slower">−</button>'
+        '<output class="speed-value" aria-live="polite">Normal</output>'
+        '<button type="button" class="step" data-speed-step="1" aria-label="Faster">+</button></span>'
+        '<span class="notes" aria-live="polite">Starts on <b class="note-first"></b> · Final <b class="note-final"></b>'
+        ' (Range: <b class="note-low"></b>–<b class="note-high"></b>)</span>'
+        '</div>') % (label, e(key), mel, label)
+
+
 def mass_page(m, season, prev_m, next_m, build, previews):
     has_pdf, has_zip = exists(build, m["pdf"]), exists(build, m.get("zip", ""))
     dl = []
@@ -271,6 +445,8 @@ def mass_page(m, season, prev_m, next_m, build, previews):
         if exists(build, c.get("pdf")):
             btns.append('<a class="btn red" href="../%s" aria-label="PDF: %s %s">%s PDF</a>'
                         % (e(c["pdf"]), e(c.get("part", "")), e(c.get("incipit", "")), icon_download()))
+        mel = melody_attr(os.path.join(build, c["gabc"])) if exists(build, c.get("gabc")) else ""
+        player = player_html(mel, e(c.get("part", "") + " " + c.get("incipit", "")), c.get("source") or c["gabc"]) if mel else ""
         if exists(build, c.get("gabc")):
             btns.append('<a class="btn ghost" href="../%s" download>GABC</a>' % e(c["gabc"]))
         meta = " · ".join(x for x in ["Mode " + c["mode"] if c.get("mode") else "", c.get("reference", "")] if x)
@@ -293,10 +469,10 @@ def mass_page(m, season, prev_m, next_m, build, previews):
     </div>
     <div class="chant-btns">%s</div>
   </div>
-  %s%s
+  %s%s%s
 </article>""" % (e(c.get("part", "")),
                  '<p class="rubric">%s</p>' % e(c["rubric"]) if c.get("rubric") else "",
-                 e(c.get("incipit", "")), e(meta), "".join(btns), preview, texts))
+                 e(c.get("incipit", "")), e(meta), "".join(btns), preview, player, texts))
 
     nav = '<nav class="neighbours" aria-label="Neighbouring Masses">%s%s</nav>' % (
         '<a href="%s.html">‹ %s</a>' % (prev_m["slug"], e(prev_m["title"])) if prev_m else "<span></span>",
@@ -310,8 +486,9 @@ def mass_page(m, season, prev_m, next_m, build, previews):
   </section>
   %s
   %s
+  %s
 </div>""" % (season["id"], e(season["label"]), e(m["title"]), e(m["title"]), len(m["chants"]),
-             "".join(dl), "".join(cards), nav)
+             "".join(dl), "", "".join(cards), nav)
     return page(m["title"] + " — " + SITE_TITLE, body, "../")
 
 
