@@ -265,7 +265,7 @@ def mass_page(m, season, prev_m, next_m, build, previews):
                        % (e(c["pdf"]), e(png), e(c.get("part", "")), e(c.get("incipit", ""))))
         texts = ""
         if c.get("latin") or c.get("translation"):
-            texts = ('<div class="texts"><div class="latin" lang="la">%s</div><div class="english">%s</div></div>'
+            texts = ('<div class="texts"><div class="latin">%s</div><div class="english">%s</div></div>'
                      % (lines_html(c.get("latin", "")), lines_html(translation_lines(c.get("translation", "")))))
         cards.append("""
 <article class="chant">
