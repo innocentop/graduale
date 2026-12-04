@@ -18,9 +18,13 @@
       <img src="{{root}}op-shield.png" alt="" width="40" height="40">
       <span>Graduale Novum <span class="sc">O.P.</span></span>
     </a>
-    <nav class="main-nav" aria-label="Main">
-      <a href="{{root}}index.html" aria-current="page">Temporale</a>
-    </nav>
+    <nav class="main-nav" aria-label="Main">{{nav}}</nav>
+    <form class="search" role="search" data-root="{{root}}" action="{{root}}chants.html" onsubmit="return false">
+      <label class="vh" for="site-search">Search</label>
+      <input id="site-search" type="search" placeholder="Search" autocomplete="off" spellcheck="false"
+             role="combobox" aria-expanded="false" aria-controls="search-results" aria-autocomplete="list">
+      <ul class="results" id="search-results" role="listbox" hidden></ul>
+    </form>
   </div>
 </header>
 <main>
@@ -38,8 +42,13 @@
   var tabs = document.querySelectorAll('.tab');
   if (!tabs.length) return;
   function show(id) {
-    var found = false;
+    var found = false, target = null;
     tabs.forEach(function (t) { if (t.getAttribute('aria-controls') === id) found = true; });
+    if (!found && id) {                               // a heading inside one of the panels
+      target = document.getElementById(id);
+      var panel = target && target.closest('.panel');
+      if (panel) { id = panel.id; found = true; }
+    }
     if (!found) id = tabs[0].getAttribute('aria-controls');
     tabs.forEach(function (t) {
       var on = t.getAttribute('aria-controls') === id;
@@ -56,7 +65,14 @@
     });
   });
   document.documentElement.classList.add('js');
-  show(location.hash.slice(1));
+  function fromHash() {
+    var h = decodeURIComponent(location.hash.slice(1));
+    show(h);
+    var el = h && document.getElementById(h);
+    if (el && !el.classList.contains('panel')) el.scrollIntoView();
+  }
+  window.addEventListener('hashchange', fromHash);
+  fromHash();
 })();
 </script>
 <script>
@@ -241,6 +257,69 @@
       if (!same) play(b, 0);
     });
   });
+})();
+</script>
+<script>
+// Search box: looks through every Mass and chant (incipit, Latin text, translation, Mass) as you type.
+(function () {
+  var form = document.querySelector('.search');
+  if (!form) return;
+  var input = form.querySelector('input'), list = form.querySelector('.results'), root = form.dataset.root;
+  var loading = false, sel = -1, hits = [];
+  function load() {
+    if (window.GRADUALE_SEARCH || loading) return;
+    loading = true;
+    var s = document.createElement('script');
+    s.src = root + 'search-index.js';
+    s.onload = run;
+    document.head.appendChild(s);
+  }
+  function norm(t) {
+    return t.replace(/Æ/g, 'Ae').replace(/æ/g, 'ae').replace(/Œ/g, 'Oe').replace(/œ/g, 'oe')
+      .normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ')
+      .replace(/\s+/g, ' ').trim();
+  }
+  function esc(t) { return t.replace(/[&<>"]/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
+  function close() { list.hidden = true; input.setAttribute('aria-expanded', 'false'); sel = -1; }
+  function mark() {
+    Array.prototype.forEach.call(list.children, function (li, i) { li.setAttribute('aria-selected', i === sel ? 'true' : 'false'); });
+    if (sel >= 0 && list.children[sel]) list.children[sel].scrollIntoView({ block: 'nearest' });
+  }
+  function run() {
+    var q = norm(input.value);
+    if (!q) { close(); return; }
+    if (!window.GRADUALE_SEARCH) { load(); return; }
+    var words = q.split(' '), scored = [];
+    window.GRADUALE_SEARCH.forEach(function (it, n) {
+      var hay = it[3];
+      for (var i = 0; i < words.length; i++) if (hay.indexOf(words[i]) < 0) return;
+      var title = norm(it[0]), score = title.indexOf(q) === 0 ? 0 : (' ' + title).indexOf(' ' + q) >= 0 ? 1 : title.indexOf(q) >= 0 ? 2 : 3;
+      scored.push([score, n, it]);
+    });
+    scored.sort(function (a, b) { return a[0] - b[0] || a[1] - b[1]; });
+    hits = scored.slice(0, 12).map(function (x) { return x[2]; });
+    list.innerHTML = hits.length ? hits.map(function (it, i) {
+      return '<li role="option" id="sr-' + i + '"><a href="' + root + it[2] + '"><span class="r-t">' + esc(it[0]) +
+             '</span><span class="r-s">' + esc(it[1]) + '</span></a></li>';
+    }).join('') : '<li class="none">No results</li>';
+    list.hidden = false; input.setAttribute('aria-expanded', 'true'); sel = -1; mark();
+  }
+  input.addEventListener('focus', load);
+  input.addEventListener('input', run);
+  input.addEventListener('keydown', function (ev) {
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+      if (!hits.length) return;
+      ev.preventDefault();
+      sel = ev.key === 'ArrowDown' ? Math.min(sel + 1, hits.length - 1) : Math.max(sel - 1, 0);
+      mark();
+    } else if (ev.key === 'Enter') {
+      ev.preventDefault();
+      var it = hits[sel >= 0 ? sel : 0];
+      if (it) { close(); location.href = root + it[2]; }
+    } else if (ev.key === 'Escape') { close(); }
+  });
+  list.addEventListener('click', function () { close(); });
+  document.addEventListener('click', function (ev) { if (!form.contains(ev.target)) close(); });
 })();
 </script>
 </body>

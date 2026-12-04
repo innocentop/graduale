@@ -9,6 +9,8 @@ graduale-tex, and writes a complete static site to _site/:
 
     _site/index.html              the Temporale, season by season
     _site/mass/<slug>.html        one page per Mass, with every chant
+    _site/chants.html             every chant, A–Z and by genre
+    _site/search-index.js         what the search box in the header looks through
     _site/masses/  chants/  zips/ the PDFs, GABC scores and zips, copied from build/
     _site/style.css
 
@@ -80,10 +82,16 @@ def aligned_texts(latin, english):
     return '<div class="texts">%s</div>' % "".join(cells)
 
 
-def page(title, body, root, description=""):
+NAV = [("temporale", "index.html", "Temporale"), ("index", "chants.html", "Index of Chants")]
+
+
+def page(title, body, root, description="", current=""):
     with open(os.path.join(TEMPLATES, "page.html"), encoding="utf-8") as f:
         tpl = f.read()
+    nav = "".join('<a href="%s%s"%s>%s</a>' % (root, href, ' aria-current="page"' if key == current else "", label)
+                  for key, href, label in NAV)
     return (tpl.replace("{{title}}", e(title))
+               .replace("{{nav}}", nav)
                .replace("{{description}}", e(description or SITE_TITLE))
                .replace("{{root}}", root)
                .replace("{{site_title}}", e(SITE_TITLE))
@@ -402,7 +410,8 @@ def index_page(data, build):
   %s
 </section>
 """ % (INTRO, e(EDITOR), n_m, n_c, "".join(tabs), "".join(panels))
-    return page(SITE_TITLE, body, "", "Proper chants of the Mass according to the Dominican tradition, with PDFs and GABC scores.")
+    return page(SITE_TITLE, body, "", "Proper chants of the Mass according to the Dominican tradition, with PDFs and GABC scores.",
+                "temporale")
 
 
 def player_html(mel, label, key):
@@ -459,7 +468,7 @@ def mass_page(m, season, prev_m, next_m, build, previews):
         if c.get("latin") or c.get("translation"):
             texts = aligned_texts(c.get("latin", ""), translation_lines(c.get("translation", "")))
         cards.append("""
-<article class="chant">
+<article class="chant" id="%s">
   <div class="chant-head">
     <div>
       <p class="part">%s</p>
@@ -470,7 +479,7 @@ def mass_page(m, season, prev_m, next_m, build, previews):
     <div class="chant-btns">%s</div>
   </div>
   %s%s%s
-</article>""" % (e(c.get("part", "")),
+</article>""" % (chant_id(c), e(c.get("part", "")),
                  '<p class="rubric">%s</p>' % e(c["rubric"]) if c.get("rubric") else "",
                  e(c.get("incipit", "")), e(meta), "".join(btns), preview, player, texts))
 
@@ -489,7 +498,127 @@ def mass_page(m, season, prev_m, next_m, build, previews):
   %s
 </div>""" % (season["id"], e(season["label"]), e(m["title"]), e(m["title"]), len(m["chants"]),
              "".join(dl), "", "".join(cards), nav)
-    return page(m["title"] + " — " + SITE_TITLE, body, "../")
+    return page(m["title"] + " — " + SITE_TITLE, body, "../", "", "temporale")
+
+
+# ---------------------------------------------------------------- index of chants and search
+
+GENRES = [   # file prefix, name of one, heading for all
+    ("in", "Officium", "Officia"),
+    ("gr", "Responsorium", "Responsoria"),
+    ("al", "Alleluia", "Alleluia"),
+    ("tr", "Tractus", "Tractus"),
+    ("se", "Sequentia", "Sequentiæ"),
+    ("of", "Offertorium", "Offertoria"),
+    ("co", "Communio", "Communiones"),
+    ("an", "Antiphona", "Antiphonæ"),
+    ("hy", "Hymnus", "Hymni"),
+]
+OTHER = ("other", "", "Alii cantus")
+
+
+def chant_id(c):
+    return "c-" + os.path.splitext(os.path.basename(c.get("pdf") or c.get("gabc") or "chant"))[0]
+
+
+def genre_of(c):
+    prefix = os.path.basename(c.get("source") or c.get("gabc") or "").split("--")[0]
+    for g in GENRES:
+        if g[0] == prefix:
+            return g
+    return OTHER
+
+
+def sort_key(text):
+    t = text.replace("Æ", "Ae").replace("æ", "ae").replace("Œ", "Oe").replace("œ", "oe")
+    t = "".join(ch for ch in unicodedata.normalize("NFD", t) if not unicodedata.combining(ch))
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9 ]", " ", t.lower())).strip()
+
+
+def chant_entries(data):
+    """One entry per chant (by its GABC source), with every Mass that uses it."""
+    entries = {}
+    for s in data["seasons"]:
+        for m in s["masses"]:
+            for c in m["chants"]:
+                key = c.get("source") or c.get("gabc") or (m["slug"] + c.get("incipit", ""))
+                g = genre_of(c)
+                ent = entries.setdefault(key, {"incipit": "", "genre": g, "label": g[1] or c.get("part", ""),
+                                               "mode": c.get("mode", ""), "uses": []})
+                if len(c.get("incipit", "")) > len(ent["incipit"]):
+                    ent["incipit"] = c.get("incipit", "")
+                ent["uses"].append((m, "mass/%s.html#%s" % (m["slug"], chant_id(c))))
+    out = list(entries.values())
+    out.sort(key=lambda x: (sort_key(x["incipit"]), x["label"]))
+    return out
+
+
+def index_row(ent, show_genre=True):
+    meta = " · ".join(x for x in [ent["label"] if show_genre else "", "Mode " + ent["mode"] if ent["mode"] else ""] if x)
+    where = " · ".join('<a href="%s">%s</a>' % (e(u), e(m["title"])) for m, u in ent["uses"])
+    return ('<li><a class="idx-title" href="%s">%s</a><span class="idx-genre">%s</span>'
+            '<span class="idx-where">%s</span></li>' % (e(ent["uses"][0][1]), e(ent["incipit"]), e(meta), where))
+
+
+def chants_page(data):
+    ents = chant_entries(data)
+    letters, alpha, cur = [], [], None
+    for ent in ents:
+        L = (sort_key(ent["incipit"])[:1] or "#").upper()
+        if L != cur:
+            if cur is not None:
+                alpha.append("</ul>")
+            cur = L
+            letters.append('<a href="#L-%s">%s</a>' % (L, L))
+            alpha.append('<h3 class="letter" id="L-%s">%s</h3><ul class="idx">' % (L, L))
+        alpha.append(index_row(ent))
+    if cur is not None:
+        alpha.append("</ul>")
+
+    jump, by_genre = [], []
+    for g in GENRES + [OTHER]:
+        mine = [x for x in ents if x["genre"] == g]
+        if not mine:
+            continue
+        jump.append('<a href="#g-%s">%s</a>' % (g[0], e(g[2])))
+        by_genre.append('<h3 class="letter" id="g-%s">%s <span class="idx-count">%d</span></h3><ul class="idx">%s</ul>'
+                        % (g[0], e(g[2]), len(mine), "".join(index_row(x, False) for x in mine)))
+
+    body = """
+<div class="wrap">
+  <section class="mass-head"><div><h1>Index of Chants</h1><p class="sub">%d chants</p></div></section>
+  <nav class="tabs" role="tablist" aria-label="Arrangement">
+    <a class="tab" role="tab" id="tab-alphabetical" href="#alphabetical" aria-controls="alphabetical" aria-selected="true">Alphabetical</a>
+    <a class="tab" role="tab" id="tab-by-genre" href="#by-genre" aria-controls="by-genre" aria-selected="false">By genre</a>
+  </nav>
+  <section class="panel" role="tabpanel" id="alphabetical" aria-labelledby="tab-alphabetical">
+    <h2 class="season-name">Alphabetical</h2>
+    <nav class="jump" aria-label="Letters">%s</nav>
+    %s
+  </section>
+  <section class="panel" role="tabpanel" id="by-genre" aria-labelledby="tab-by-genre">
+    <h2 class="season-name">By genre</h2>
+    <nav class="jump" aria-label="Genres">%s</nav>
+    %s
+  </section>
+</div>""" % (len(ents), "".join(letters), "".join(alpha), "".join(jump), "".join(by_genre))
+    return page("Index of Chants — " + SITE_TITLE, body, "", "Every chant of the Graduale Novum O.P., alphabetically and by genre.",
+                "index")
+
+
+def search_index(data):
+    items = []
+    for s in data["seasons"]:
+        for m in s["masses"]:
+            items.append([m["title"], s["label"], "mass/%s.html" % m["slug"], sort_key(m["title"] + " " + s["label"])])
+    for s in data["seasons"]:
+        for m in s["masses"]:
+            for c in m["chants"]:
+                hay = " ".join([c.get("incipit", ""), c.get("part", ""), genre_of(c)[1], c.get("reference", ""),
+                                c.get("latin", ""), c.get("translation", ""), m["title"]])
+                items.append([c.get("incipit", ""), "%s · %s" % (c.get("part", ""), m["title"]),
+                              "mass/%s.html#%s" % (m["slug"], chant_id(c)), sort_key(hay)])
+    return "window.GRADUALE_SEARCH=" + json.dumps(items, ensure_ascii=False, separators=(",", ":")) + ";\n"
 
 
 # ---------------------------------------------------------------- main
@@ -556,6 +685,10 @@ def main():
 
     with open(os.path.join(out, "index.html"), "w", encoding="utf-8") as f:
         f.write(index_page(data, build))
+    with open(os.path.join(out, "chants.html"), "w", encoding="utf-8") as f:
+        f.write(chants_page(data))
+    with open(os.path.join(out, "search-index.js"), "w", encoding="utf-8") as f:
+        f.write(search_index(data))
     flat = [(m, s) for s in data["seasons"] for m in s["masses"]]
     for i, (m, s) in enumerate(flat):
         prev_m = flat[i - 1][0] if i > 0 else None
